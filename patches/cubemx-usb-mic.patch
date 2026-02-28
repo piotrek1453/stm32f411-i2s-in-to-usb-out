@@ -1,0 +1,321 @@
+diff --git a/Middlewares/ST/STM32_USB_Device_Library/Class/AUDIO/Inc/usbd_audio.h b/Middlewares/ST/STM32_USB_Device_Library/Class/AUDIO/Inc/usbd_audio.h
+index 580bf78..a082d19 100644
+--- a/Middlewares/ST/STM32_USB_Device_Library/Class/AUDIO/Inc/usbd_audio.h
++++ b/Middlewares/ST/STM32_USB_Device_Library/Class/AUDIO/Inc/usbd_audio.h
+@@ -61,10 +61,6 @@ extern "C" {
+ #define AUDIO_OUT_EP                                  0x01U
+ #endif /* AUDIO_OUT_EP */
+ 
+-#ifndef AUDIO_IN_EP
+-#define AUDIO_IN_EP                                   0x81U
+-#endif /* AUDIO_IN_EP */
+-
+ #define USB_AUDIO_CONFIG_DESC_SIZ                     0x6DU
+ #define AUDIO_INTERFACE_DESC_SIZE                     0x09U
+ #define USB_AUDIO_DESC_SIZ                            0x09U
+@@ -109,8 +105,7 @@ extern "C" {
+ #define AUDIO_IN_TC                                   0x02U
+ 
+ 
+-#define AUDIO_IN_PACKET                               (uint16_t)(((USBD_AUDIO_FREQ * 1U * 3U) / 1000U))
+-#define AUDIO_OUT_PACKET                              AUDIO_IN_PACKET
++#define AUDIO_OUT_PACKET                              (uint16_t)(((USBD_AUDIO_FREQ * 2U * 2U) / 1000U))
+ #define AUDIO_DEFAULT_VOLUME                          70U
+ 
+ /* Number of sub-packets in the audio transfer buffer. You can modify this value but always make sure
+@@ -313,8 +308,6 @@ extern USBD_ClassTypeDef USBD_AUDIO;
+ uint8_t USBD_AUDIO_RegisterInterface(USBD_HandleTypeDef *pdev,
+                                      USBD_AUDIO_ItfTypeDef *fops);
+ 
+-uint8_t USBD_AUDIO_SendPacket(USBD_HandleTypeDef *pdev, uint8_t *buf, uint16_t len);
+-
+ void USBD_AUDIO_Sync(USBD_HandleTypeDef *pdev, AUDIO_OffsetTypeDef offset);
+ 
+ #ifdef USE_USBD_COMPOSITE
+diff --git a/Middlewares/ST/STM32_USB_Device_Library/Class/AUDIO/Src/usbd_audio.c b/Middlewares/ST/STM32_USB_Device_Library/Class/AUDIO/Src/usbd_audio.c
+index 7e42f70..05153b1 100644
+--- a/Middlewares/ST/STM32_USB_Device_Library/Class/AUDIO/Src/usbd_audio.c
++++ b/Middlewares/ST/STM32_USB_Device_Library/Class/AUDIO/Src/usbd_audio.c
+@@ -97,10 +97,10 @@ EndBSPDependencies */
+   (uint8_t)(frq), (uint8_t)((frq >> 8)), (uint8_t)((frq >> 16))
+ 
+ #define AUDIO_PACKET_SZE(frq) \
+-  (uint8_t)(((frq * 1U * 3U) / 1000U) & 0xFFU), (uint8_t)((((frq * 1U * 3U) / 1000U) >> 8) & 0xFFU)
++  (uint8_t)(((frq * 2U * 2U) / 1000U) & 0xFFU), (uint8_t)((((frq * 2U * 2U) / 1000U) >> 8) & 0xFFU)
+ 
+ #ifdef USE_USBD_COMPOSITE
+-#define AUDIO_PACKET_SZE_WORD(frq)     (uint32_t)((((frq) * 1U * 3U)/1000U))
++#define AUDIO_PACKET_SZE_WORD(frq)     (uint32_t)((((frq) * 2U * 2U)/1000U))
+ #endif /* USE_USBD_COMPOSITE  */
+ /**
+   * @}
+@@ -213,11 +213,11 @@ __ALIGN_BEGIN static uint8_t USBD_AUDIO_CfgDesc[USB_AUDIO_CONFIG_DESC_SIZ] __ALI
+   AUDIO_INTERFACE_DESCRIPTOR_TYPE,      /* bDescriptorType */
+   AUDIO_CONTROL_INPUT_TERMINAL,         /* bDescriptorSubtype */
+   0x01,                                 /* bTerminalID */
+-  0x01,                                 /* wTerminalType AUDIO_TERMINAL_MICROPHONE 0x0201 */
+-  0x02,
++  0x01,                                 /* wTerminalType AUDIO_TERMINAL_USB_STREAMING   0x0101 */
++  0x01,
+   0x00,                                 /* bAssocTerminal */
+   0x01,                                 /* bNrChannels */
+-  0x00,                                 /* wChannelConfig 0x0000 Mono */
++  0x00,                                 /* wChannelConfig 0x0000  Mono */
+   0x00,
+   0x00,                                 /* iChannelNames */
+   0x00,                                 /* iTerminal */
+@@ -240,8 +240,8 @@ __ALIGN_BEGIN static uint8_t USBD_AUDIO_CfgDesc[USB_AUDIO_CONFIG_DESC_SIZ] __ALI
+   AUDIO_INTERFACE_DESCRIPTOR_TYPE,      /* bDescriptorType */
+   AUDIO_CONTROL_OUTPUT_TERMINAL,        /* bDescriptorSubtype */
+   0x03,                                 /* bTerminalID */
+-  0x01,                                 /* wTerminalType AUDIO_TERMINAL_USB_STREAMING 0x0101 */
+-  0x01,
++  0x01,                                 /* wTerminalType  0x0301 */
++  0x03,
+   0x00,                                 /* bAssocTerminal */
+   0x02,                                 /* bSourceID */
+   0x00,                                 /* iTerminal */
+@@ -277,7 +277,7 @@ __ALIGN_BEGIN static uint8_t USBD_AUDIO_CfgDesc[USB_AUDIO_CONFIG_DESC_SIZ] __ALI
+   AUDIO_STREAMING_INTERFACE_DESC_SIZE,  /* bLength */
+   AUDIO_INTERFACE_DESCRIPTOR_TYPE,      /* bDescriptorType */
+   AUDIO_STREAMING_GENERAL,              /* bDescriptorSubtype */
+-  0x03,                                 /* bTerminalLink */
++  0x01,                                 /* bTerminalLink */
+   0x01,                                 /* bDelay */
+   0x01,                                 /* wFormatTag AUDIO_FORMAT_PCM  0x0001 */
+   0x00,
+@@ -288,9 +288,9 @@ __ALIGN_BEGIN static uint8_t USBD_AUDIO_CfgDesc[USB_AUDIO_CONFIG_DESC_SIZ] __ALI
+   AUDIO_INTERFACE_DESCRIPTOR_TYPE,      /* bDescriptorType */
+   AUDIO_STREAMING_FORMAT_TYPE,          /* bDescriptorSubtype */
+   AUDIO_FORMAT_TYPE_I,                  /* bFormatType */
+-  0x01,                                 /* bNrChannels */
+-  0x03,                                 /* bSubFrameSize : 3 Bytes per frame (24bits) */
+-  24,                                   /* bBitResolution (24-bits per sample) */
++  0x02,                                 /* bNrChannels */
++  0x02,                                 /* bSubFrameSize :  2 Bytes per frame (16bits) */
++  16,                                   /* bBitResolution (16-bits per sample) */
+   0x01,                                 /* bSamFreqType only one frequency supported */
+   AUDIO_SAMPLE_FREQ(USBD_AUDIO_FREQ),   /* Audio sampling frequency coded on 3 bytes */
+   /* 11 byte*/
+@@ -298,9 +298,9 @@ __ALIGN_BEGIN static uint8_t USBD_AUDIO_CfgDesc[USB_AUDIO_CONFIG_DESC_SIZ] __ALI
+   /* Endpoint 1 - Standard Descriptor */
+   AUDIO_STANDARD_ENDPOINT_DESC_SIZE,    /* bLength */
+   USB_DESC_TYPE_ENDPOINT,               /* bDescriptorType */
+-  AUDIO_IN_EP,                          /* bEndpointAddress 1 in endpoint */
++  AUDIO_OUT_EP,                         /* bEndpointAddress 1 out endpoint */
+   USBD_EP_TYPE_ISOC,                    /* bmAttributes */
+-  AUDIO_PACKET_SZE(USBD_AUDIO_FREQ),    /* wMaxPacketSize in Bytes (Freq*Channels*3 bytes) */
++  AUDIO_PACKET_SZE(USBD_AUDIO_FREQ),    /* wMaxPacketSize in Bytes (Freq(Samples)*2(Stereo)*2(HalfWord)) */
+   AUDIO_FS_BINTERVAL,                   /* bInterval */
+   0x00,                                 /* bRefresh */
+   0x00,                                 /* bSynchAddress */
+@@ -333,8 +333,7 @@ __ALIGN_BEGIN static uint8_t USBD_AUDIO_DeviceQualifierDesc[USB_LEN_DEV_QUALIFIE
+ };
+ #endif /* USE_USBD_COMPOSITE  */
+ 
+-static uint8_t AUDIOInEpAdd = AUDIO_IN_EP;
+-static uint8_t AudioInSilentPacket[AUDIO_IN_PACKET];
++static uint8_t AUDIOOutEpAdd = AUDIO_OUT_EP;
+ /**
+   * @}
+   */
+@@ -369,21 +368,21 @@ static uint8_t USBD_AUDIO_Init(USBD_HandleTypeDef *pdev, uint8_t cfgidx)
+ 
+ #ifdef USE_USBD_COMPOSITE
+   /* Get the Endpoints addresses allocated for this class instance */
+-  AUDIOInEpAdd = USBD_CoreGetEPAdd(pdev, USBD_EP_IN, USBD_EP_TYPE_ISOC, (uint8_t)pdev->classId);
++  AUDIOOutEpAdd = USBD_CoreGetEPAdd(pdev, USBD_EP_OUT, USBD_EP_TYPE_ISOC, (uint8_t)pdev->classId);
+ #endif /* USE_USBD_COMPOSITE */
+ 
+   if (pdev->dev_speed == USBD_SPEED_HIGH)
+   {
+-    pdev->ep_in[AUDIOInEpAdd & 0xFU].bInterval = AUDIO_HS_BINTERVAL;
++    pdev->ep_out[AUDIOOutEpAdd & 0xFU].bInterval = AUDIO_HS_BINTERVAL;
+   }
+   else   /* LOW and FULL-speed endpoints */
+   {
+-    pdev->ep_in[AUDIOInEpAdd & 0xFU].bInterval = AUDIO_FS_BINTERVAL;
++    pdev->ep_out[AUDIOOutEpAdd & 0xFU].bInterval = AUDIO_FS_BINTERVAL;
+   }
+ 
+-  /* Open EP IN */
+-  (void)USBD_LL_OpenEP(pdev, AUDIOInEpAdd, USBD_EP_TYPE_ISOC, AUDIO_IN_PACKET);
+-  pdev->ep_in[AUDIOInEpAdd & 0xFU].is_used = 1U;
++  /* Open EP OUT */
++  (void)USBD_LL_OpenEP(pdev, AUDIOOutEpAdd, USBD_EP_TYPE_ISOC, AUDIO_OUT_PACKET);
++  pdev->ep_out[AUDIOOutEpAdd & 0xFU].is_used = 1U;
+ 
+   haudio->alt_setting = 0U;
+   haudio->offset = AUDIO_OFFSET_UNKNOWN;
+@@ -399,10 +398,9 @@ static uint8_t USBD_AUDIO_Init(USBD_HandleTypeDef *pdev, uint8_t cfgidx)
+     return (uint8_t)USBD_FAIL;
+   }
+ 
+-  /* Prime IN endpoint once so host starts periodic IN transactions. */
+-  (void)USBD_memset(AudioInSilentPacket, 0, sizeof(AudioInSilentPacket));
+-  (void)USBD_LL_FlushEP(pdev, AUDIOInEpAdd);
+-  (void)USBD_LL_Transmit(pdev, AUDIOInEpAdd, AudioInSilentPacket, AUDIO_IN_PACKET);
++  /* Prepare Out endpoint to receive 1st packet */
++  (void)USBD_LL_PrepareReceive(pdev, AUDIOOutEpAdd, haudio->buffer,
++                               AUDIO_OUT_PACKET);
+ 
+   return (uint8_t)USBD_OK;
+ }
+@@ -420,13 +418,13 @@ static uint8_t USBD_AUDIO_DeInit(USBD_HandleTypeDef *pdev, uint8_t cfgidx)
+ 
+ #ifdef USE_USBD_COMPOSITE
+   /* Get the Endpoints addresses allocated for this class instance */
+-  AUDIOInEpAdd = USBD_CoreGetEPAdd(pdev, USBD_EP_IN, USBD_EP_TYPE_ISOC, (uint8_t)pdev->classId);
++  AUDIOOutEpAdd = USBD_CoreGetEPAdd(pdev, USBD_EP_OUT, USBD_EP_TYPE_ISOC, (uint8_t)pdev->classId);
+ #endif /* USE_USBD_COMPOSITE */
+ 
+-  /* Close EP IN */
+-  (void)USBD_LL_CloseEP(pdev, AUDIOInEpAdd);
+-  pdev->ep_in[AUDIOInEpAdd & 0xFU].is_used = 0U;
+-  pdev->ep_in[AUDIOInEpAdd & 0xFU].bInterval = 0U;
++  /* Open EP OUT */
++  (void)USBD_LL_CloseEP(pdev, AUDIOOutEpAdd);
++  pdev->ep_out[AUDIOOutEpAdd & 0xFU].is_used = 0U;
++  pdev->ep_out[AUDIOOutEpAdd & 0xFU].bInterval = 0U;
+ 
+   /* DeInit  physical Interface components */
+   if (pdev->pClassDataCmsit[pdev->classId] != NULL)
+@@ -589,15 +587,10 @@ static uint8_t *USBD_AUDIO_GetCfgDesc(uint16_t *length)
+   */
+ static uint8_t USBD_AUDIO_DataIn(USBD_HandleTypeDef *pdev, uint8_t epnum)
+ {
+-#ifdef USE_USBD_COMPOSITE
+-  AUDIOInEpAdd = USBD_CoreGetEPAdd(pdev, USBD_EP_IN, USBD_EP_TYPE_ISOC, (uint8_t)pdev->classId);
+-#endif /* USE_USBD_COMPOSITE */
+-
+-  if (((uint8_t)(epnum | 0x80U)) == AUDIOInEpAdd)
+-  {
+-    pdev->ep_in[AUDIOInEpAdd & 0xFU].total_length = 0U;
+-  }
++  UNUSED(pdev);
++  UNUSED(epnum);
+ 
++  /* Only OUT data are processed */
+   return (uint8_t)USBD_OK;
+ }
+ 
+@@ -749,8 +742,19 @@ static uint8_t USBD_AUDIO_IsoINIncomplete(USBD_HandleTypeDef *pdev, uint8_t epnu
+   */
+ static uint8_t USBD_AUDIO_IsoOutIncomplete(USBD_HandleTypeDef *pdev, uint8_t epnum)
+ {
+-  UNUSED(pdev);
+-  UNUSED(epnum);
++  USBD_AUDIO_HandleTypeDef *haudio;
++
++  if (pdev->pClassDataCmsit[pdev->classId] == NULL)
++  {
++    return (uint8_t)USBD_FAIL;
++  }
++
++  haudio = (USBD_AUDIO_HandleTypeDef *)pdev->pClassDataCmsit[pdev->classId];
++
++  /* Prepare Out endpoint to receive next audio packet */
++  (void)USBD_LL_PrepareReceive(pdev, epnum,
++                               &haudio->buffer[haudio->wr_ptr],
++                               AUDIO_OUT_PACKET);
+ 
+   return (uint8_t)USBD_OK;
+ }
+@@ -763,8 +767,60 @@ static uint8_t USBD_AUDIO_IsoOutIncomplete(USBD_HandleTypeDef *pdev, uint8_t epn
+   */
+ static uint8_t USBD_AUDIO_DataOut(USBD_HandleTypeDef *pdev, uint8_t epnum)
+ {
+-  UNUSED(pdev);
+-  UNUSED(epnum);
++  uint16_t PacketSize;
++  USBD_AUDIO_HandleTypeDef *haudio;
++
++#ifdef USE_USBD_COMPOSITE
++  /* Get the Endpoints addresses allocated for this class instance */
++  AUDIOOutEpAdd = USBD_CoreGetEPAdd(pdev, USBD_EP_OUT, USBD_EP_TYPE_ISOC, (uint8_t)pdev->classId);
++#endif /* USE_USBD_COMPOSITE */
++
++  haudio = (USBD_AUDIO_HandleTypeDef *)pdev->pClassDataCmsit[pdev->classId];
++
++  if (haudio == NULL)
++  {
++    return (uint8_t)USBD_FAIL;
++  }
++
++  if (epnum == AUDIOOutEpAdd)
++  {
++    /* Get received data packet length */
++    PacketSize = (uint16_t)USBD_LL_GetRxDataSize(pdev, epnum);
++
++    /* Packet received Callback */
++    ((USBD_AUDIO_ItfTypeDef *)pdev->pUserData[pdev->classId])->PeriodicTC(&haudio->buffer[haudio->wr_ptr],
++                                                                          PacketSize, AUDIO_OUT_TC);
++
++    /* Increment the Buffer pointer or roll it back when all buffers are full */
++    haudio->wr_ptr += PacketSize;
++
++    if (haudio->wr_ptr >= AUDIO_TOTAL_BUF_SIZE)
++    {
++      /* All buffers are full: roll back */
++      haudio->wr_ptr = 0U;
++
++      if (haudio->offset == AUDIO_OFFSET_UNKNOWN)
++      {
++        ((USBD_AUDIO_ItfTypeDef *)pdev->pUserData[pdev->classId])->AudioCmd(&haudio->buffer[0],
++                                                                            AUDIO_TOTAL_BUF_SIZE / 2U,
++                                                                            AUDIO_CMD_START);
++        haudio->offset = AUDIO_OFFSET_NONE;
++      }
++    }
++
++    if (haudio->rd_enable == 0U)
++    {
++      if (haudio->wr_ptr == (AUDIO_TOTAL_BUF_SIZE / 2U))
++      {
++        haudio->rd_enable = 1U;
++      }
++    }
++
++    /* Prepare Out endpoint to receive next audio packet */
++    (void)USBD_LL_PrepareReceive(pdev, AUDIOOutEpAdd,
++                                 &haudio->buffer[haudio->wr_ptr],
++                                 AUDIO_OUT_PACKET);
++  }
+ 
+   return (uint8_t)USBD_OK;
+ }
+@@ -854,21 +910,6 @@ uint8_t USBD_AUDIO_RegisterInterface(USBD_HandleTypeDef *pdev,
+   return (uint8_t)USBD_OK;
+ }
+ 
+-uint8_t USBD_AUDIO_SendPacket(USBD_HandleTypeDef *pdev, uint8_t *buf, uint16_t len)
+-{
+-#ifdef USE_USBD_COMPOSITE
+-  AUDIOInEpAdd = USBD_CoreGetEPAdd(pdev, USBD_EP_IN, USBD_EP_TYPE_ISOC, (uint8_t)pdev->classId);
+-#endif /* USE_USBD_COMPOSITE */
+-
+-  if ((pdev->dev_state == USBD_STATE_CONFIGURED) && (pdev->ep_in[AUDIOInEpAdd & 0xFU].is_used != 0U))
+-  {
+-    (void)USBD_LL_FlushEP(pdev, AUDIOInEpAdd);
+-    return (uint8_t)USBD_LL_Transmit(pdev, AUDIOInEpAdd, buf, len);
+-  }
+-
+-  return (uint8_t)USBD_FAIL;
+-}
+-
+ #ifdef USE_USBD_COMPOSITE
+ /**
+   * @brief  USBD_AUDIO_GetEpPcktSze
+diff --git a/i2s_mic_passthrough.ioc b/i2s_mic_passthrough.ioc
+index 343d12d..c3ebbf0 100644
+--- a/i2s_mic_passthrough.ioc
++++ b/i2s_mic_passthrough.ioc
+@@ -144,7 +144,7 @@ ProjectManager.RegisterCallBack=
+ ProjectManager.StackSize=0x800
+ ProjectManager.TargetToolchain=CMake
+ ProjectManager.ToolChainLocation=
+-ProjectManager.UAScriptAfterPath=scripts/apply_cubemx_usb_mic_patch.sh
++ProjectManager.UAScriptAfterPath=
+ ProjectManager.UAScriptBeforePath=
+ ProjectManager.UnderRoot=false
+ ProjectManager.functionlistsort=1-SystemClock_Config-RCC-false-HAL-false,2-MX_GPIO_Init-GPIO-false-HAL-true,3-MX_DMA_Init-DMA-false-HAL-true,4-MX_I2S3_Init-I2S3-false-HAL-true,5-MX_TIM2_Init-TIM2-false-HAL-true,6-MX_USB_DEVICE_Init-USB_DEVICE-false-HAL-false
