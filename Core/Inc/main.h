@@ -68,7 +68,7 @@ void Error_Handler(void);
 
 /* USER CODE BEGIN Private defines */
 #define AUDIO_BUFFER_SIZE 96
-extern int32_t audio_buffer[AUDIO_BUFFER_SIZE];
+extern uint16_t audio_buffer[AUDIO_BUFFER_SIZE * 2];
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus

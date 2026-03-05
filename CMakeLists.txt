@@ -45,11 +45,21 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
+    third_party/tinyusb/src/tusb.c
+    third_party/tinyusb/src/common/tusb_fifo.c
+    third_party/tinyusb/src/device/usbd.c
+    third_party/tinyusb/src/device/usbd_control.c
+    third_party/tinyusb/src/class/audio/audio_device.c
+    third_party/tinyusb/src/portable/synopsys/dwc2/dwc2_common.c
+    third_party/tinyusb/src/portable/synopsys/dwc2/dcd_dwc2.c
+    Core/Src/usb_descriptors.c
 )
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined include paths
+    "third_party/tinyusb/src"
+    "third_party/tinyusb/lib/networking"
 )
 
 # Add project symbols (macros)

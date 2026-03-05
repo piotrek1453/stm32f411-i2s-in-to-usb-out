@@ -21,13 +21,13 @@
 #include "dma.h"
 #include "i2s.h"
 #include "tim.h"
-#include "usb_device.h"
+#include "usb_otg.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "usbd_audio_if.h"
-
+#include <stddef.h>
+#include "tusb.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -37,6 +37,10 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define USB_AUDIO_BYTES_PER_SAMPLE 3u
+#define I2S_WORDS_PER_SLOT 2u
+#define I2S_MONO_SLOT_STEP 2u
+#define I2S_MONO_SLOT_INDEX 0u
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -47,18 +51,51 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-int32_t audio_buffer[AUDIO_BUFFER_SIZE];
-extern USBD_HandleTypeDef hUsbDeviceFS;
+uint16_t audio_buffer[AUDIO_BUFFER_SIZE * 2];
+static uint8_t usb_audio_packet[(AUDIO_BUFFER_SIZE / I2S_MONO_SLOT_STEP) * USB_AUDIO_BYTES_PER_SAMPLE];
+static bool mute[CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_TX + 1];
+static int16_t volume[CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_TX + 1];
+static uint32_t sample_rate_hz = CFG_TUD_AUDIO_FUNC_1_SAMPLE_RATE;
+static uint8_t clock_valid = 1;
+static audio20_control_range_4_n_t(1) sample_rate_range;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
+static void USB_Audio_SendSamples(const uint16_t *words, size_t halfword_count);
 
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static void USB_Audio_SendSamples(const uint16_t *words, size_t halfword_count)
+{
+  if (!tud_audio_mounted())
+  {
+    return;
+  }
+
+  size_t out = 0;
+
+  size_t slot_count = halfword_count / I2S_WORDS_PER_SLOT;
+  for (size_t slot = I2S_MONO_SLOT_INDEX; slot < slot_count; slot += I2S_MONO_SLOT_STEP)
+  {
+    size_t base = slot * I2S_WORDS_PER_SLOT;
+
+    // STM32 I2S DMA in 24-bit mode stores one slot as two 16-bit words.
+    // Rebuild signed S24 sample and keep one slot (mono) to match 48 kHz endpoint.
+    uint16_t msb16 = words[base + 0];
+    uint16_t lsb8padded = words[base + 1];
+    int32_t s24 = ((int32_t)(int16_t)msb16 << 8) | (int32_t)(lsb8padded >> 8);
+
+    usb_audio_packet[out++] = (uint8_t)(s24 & 0xFF);
+    usb_audio_packet[out++] = (uint8_t)((s24 >> 8) & 0xFF);
+    usb_audio_packet[out++] = (uint8_t)((s24 >> 16) & 0xFF);
+  }
+
+  (void)tud_audio_write(usb_audio_packet, (uint16_t)out);
+}
 
 /* USER CODE END 0 */
 
@@ -94,16 +131,15 @@ int main(void)
   MX_DMA_Init();
   MX_I2S3_Init();
   MX_TIM2_Init();
-  MX_USB_DEVICE_Init();
+  MX_USB_OTG_FS_PCD_Init();
   /* USER CODE BEGIN 2 */
-  if (HAL_TIM_Base_Start_IT(&htim2) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  if (HAL_I2S_Receive_DMA(&hi2s3, (uint16_t *)audio_buffer, AUDIO_BUFFER_SIZE) != HAL_OK)
-  {
-    Error_Handler();
-  }
+  tusb_init();
+  sample_rate_range.wNumSubRanges = 1;
+  sample_rate_range.subrange[0].bMin = CFG_TUD_AUDIO_FUNC_1_SAMPLE_RATE;
+  sample_rate_range.subrange[0].bMax = CFG_TUD_AUDIO_FUNC_1_SAMPLE_RATE;
+  sample_rate_range.subrange[0].bRes = 0;
+  HAL_TIM_Base_Start_IT(&htim2);
+  HAL_I2S_Receive_DMA(&hi2s3, audio_buffer, AUDIO_BUFFER_SIZE);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -112,6 +148,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    tud_task();
   }
   /* USER CODE END 3 */
 }
@@ -172,16 +209,162 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
   }
 }
 
-void HAL_I2S_RxHalfCpltCallback(I2S_HandleTypeDef *hi2s) {
-  if (hi2s->Instance == SPI3) {
-    HalfTransfer_CallBack_FS();
+void HAL_I2S_RxHalfCpltCallback(I2S_HandleTypeDef *hi2s)
+{
+  if (hi2s->Instance == SPI3)
+  {
+    USB_Audio_SendSamples(&audio_buffer[0], AUDIO_BUFFER_SIZE);
   }
 }
 
-void HAL_I2S_RxCpltCallback(I2S_HandleTypeDef *hi2s) {
-  if (hi2s->Instance == SPI3) {
-    TransferComplete_CallBack_FS();
+void HAL_I2S_RxCpltCallback(I2S_HandleTypeDef *hi2s)
+{
+  if (hi2s->Instance == SPI3)
+  {
+    USB_Audio_SendSamples(&audio_buffer[AUDIO_BUFFER_SIZE], AUDIO_BUFFER_SIZE);
   }
+}
+
+bool tud_audio_set_req_ep_cb(uint8_t rhport, tusb_control_request_t const *p_request, uint8_t *pBuff)
+{
+  (void) rhport;
+  (void) p_request;
+  (void) pBuff;
+  return false;
+}
+
+bool tud_audio_set_req_itf_cb(uint8_t rhport, tusb_control_request_t const *p_request, uint8_t *pBuff)
+{
+  (void) rhport;
+  (void) p_request;
+  (void) pBuff;
+  return false;
+}
+
+bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p_request, uint8_t *pBuff)
+{
+  (void) rhport;
+
+  uint8_t channel_num = TU_U16_LOW(p_request->wValue);
+  uint8_t ctrl_sel = TU_U16_HIGH(p_request->wValue);
+  uint8_t entity_id = TU_U16_HIGH(p_request->wIndex);
+
+  TU_VERIFY(p_request->bRequest == AUDIO20_CS_REQ_CUR);
+
+  if (entity_id == 2)
+  {
+    switch (ctrl_sel)
+    {
+      case AUDIO20_FU_CTRL_MUTE:
+        TU_VERIFY(p_request->wLength == sizeof(audio20_control_cur_1_t));
+        mute[channel_num] = ((audio20_control_cur_1_t *) pBuff)->bCur;
+        return true;
+
+      case AUDIO20_FU_CTRL_VOLUME:
+        TU_VERIFY(p_request->wLength == sizeof(audio20_control_cur_2_t));
+        volume[channel_num] = (int16_t) ((audio20_control_cur_2_t *) pBuff)->bCur;
+        return true;
+
+      default:
+        return false;
+    }
+  }
+
+  if (entity_id == 4 && ctrl_sel == AUDIO20_CS_CTRL_SAM_FREQ)
+  {
+    TU_VERIFY(p_request->wLength == sizeof(sample_rate_hz));
+    sample_rate_hz = *(uint32_t const *) pBuff;
+    return true;
+  }
+
+  return false;
+}
+
+bool tud_audio_get_req_ep_cb(uint8_t rhport, tusb_control_request_t const *p_request)
+{
+  (void) rhport;
+  (void) p_request;
+  return false;
+}
+
+bool tud_audio_get_req_itf_cb(uint8_t rhport, tusb_control_request_t const *p_request)
+{
+  (void) rhport;
+  (void) p_request;
+  return false;
+}
+
+bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p_request)
+{
+  uint8_t channel_num = TU_U16_LOW(p_request->wValue);
+  uint8_t ctrl_sel = TU_U16_HIGH(p_request->wValue);
+  uint8_t entity_id = TU_U16_HIGH(p_request->wIndex);
+
+  if (entity_id == 1 && ctrl_sel == AUDIO20_TE_CTRL_CONNECTOR)
+  {
+    audio20_desc_channel_cluster_t ret = {
+      .bNrChannels = CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_TX,
+      .bmChannelConfig = 0,
+      .iChannelNames = 0,
+    };
+    return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &ret, sizeof(ret));
+  }
+
+  if (entity_id == 2)
+  {
+    if (ctrl_sel == AUDIO20_FU_CTRL_MUTE)
+    {
+      return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &mute[channel_num], 1);
+    }
+
+    if (ctrl_sel == AUDIO20_FU_CTRL_VOLUME)
+    {
+      if (p_request->bRequest == AUDIO20_CS_REQ_CUR)
+      {
+        return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &volume[channel_num], sizeof(volume[channel_num]));
+      }
+
+      if (p_request->bRequest == AUDIO20_CS_REQ_RANGE)
+      {
+        audio20_control_range_2_n_t(1) vol_range;
+        vol_range.wNumSubRanges = 1;
+        vol_range.subrange[0].bMin = -128;
+        vol_range.subrange[0].bMax = 0;
+        vol_range.subrange[0].bRes = 1;
+        return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &vol_range, sizeof(vol_range));
+      }
+    }
+  }
+
+  if (entity_id == 4)
+  {
+    if (ctrl_sel == AUDIO20_CS_CTRL_SAM_FREQ)
+    {
+      if (p_request->bRequest == AUDIO20_CS_REQ_CUR)
+      {
+        return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &sample_rate_hz, sizeof(sample_rate_hz));
+      }
+
+      if (p_request->bRequest == AUDIO20_CS_REQ_RANGE)
+      {
+        return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &sample_rate_range, sizeof(sample_rate_range));
+      }
+    }
+
+    if (ctrl_sel == AUDIO20_CS_CTRL_CLK_VALID)
+    {
+      return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &clock_valid, sizeof(clock_valid));
+    }
+  }
+
+  return false;
+}
+
+bool tud_audio_set_itf_close_ep_cb(uint8_t rhport, tusb_control_request_t const *p_request)
+{
+  (void) rhport;
+  (void) p_request;
+  return true;
 }
 /* USER CODE END 4 */
 
